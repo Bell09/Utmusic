@@ -446,11 +446,10 @@ export default function App() {
     root.style.setProperty('--text-on-accent', dynamicText.textOnAccent);
     root.style.setProperty('--outline', outline);
     root.style.setProperty('--accent', effectiveAccent);
-    root.style.setProperty('--font-ui', '"Fraunces", Georgia, "Times New Roman", serif');
-    root.style.setProperty('--font-title', '"Fraunces", Georgia, "Times New Roman", serif');
+    root.style.setProperty('--font-ui', '"Lugrasimo", cursive, sans-serif');
+    root.style.setProperty('--font-title', '"Lugrasimo", cursive, sans-serif');
   }, [
     store.settings.themeMode,
-    store.settings.appFont,
     store.settings.ambientBackground,
     effectiveAccent,
     currentTrack?.accentSecondary,
