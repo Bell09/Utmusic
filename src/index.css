@@ -64,8 +64,8 @@
   --glass-border: rgba(255, 255, 255, 0.09);
   --frost-bg: rgba(12, 12, 14, 0.88);
   --frost-border: rgba(255, 255, 255, 0.06);
-  --font-ui: "Lugrasimo", cursive, sans-serif;
-  --font-title: "Lugrasimo", cursive, sans-serif;
+  --font-ui: "Sail", cursive, sans-serif;
+  --font-title: "Sail", cursive, sans-serif;
 }
 
 * {

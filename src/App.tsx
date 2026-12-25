@@ -208,6 +208,35 @@ export default function App() {
   const [activeBgPalette, setActiveBgPalette] = useState<GradientColors>(() =>
     defaultGradientColors(true)
   );
+  const [searchFabVisible, setSearchFabVisible] = useState(true);
+  const scrollPositionsRef = useRef<WeakMap<EventTarget, number>>(new WeakMap());
+
+  useEffect(() => {
+    setSearchFabVisible(true);
+  }, [activeTab]);
+
+  const handleMainScrollCapture = useCallback((e: React.UIEvent<HTMLElement>) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    // Ignore horizontal-only shelves (Quick Picks, Trending, etc.)
+    if (target.scrollHeight <= target.clientHeight + 8) return;
+
+    const top = target.scrollTop;
+    const prevTop = scrollPositionsRef.current.get(target) ?? top;
+    scrollPositionsRef.current.set(target, top);
+
+    if (top <= 16) {
+      setSearchFabVisible(true);
+      return;
+    }
+
+    const delta = top - prevTop;
+    if (delta > 8) {
+      setSearchFabVisible(false);
+    } else if (delta < -6) {
+      setSearchFabVisible(true);
+    }
+  }, []);
 
   const currentTrackRef = useRef<Track | null>(currentTrack);
   const queueRef = useRef<Track[]>(queue);
@@ -446,8 +475,8 @@ export default function App() {
     root.style.setProperty('--text-on-accent', dynamicText.textOnAccent);
     root.style.setProperty('--outline', outline);
     root.style.setProperty('--accent', effectiveAccent);
-    root.style.setProperty('--font-ui', '"Lugrasimo", cursive, sans-serif');
-    root.style.setProperty('--font-title', '"Lugrasimo", cursive, sans-serif');
+    root.style.setProperty('--font-ui', '"Sail", cursive, sans-serif');
+    root.style.setProperty('--font-title', '"Sail", cursive, sans-serif');
   }, [
     store.settings.themeMode,
     store.settings.ambientBackground,
@@ -851,7 +880,10 @@ export default function App() {
         />
       </div>
 
-      <main className="flex-1 h-full overflow-y-auto relative z-10 min-w-0">
+      <main
+        onScrollCapture={handleMainScrollCapture}
+        className="flex-1 h-full overflow-y-auto relative z-10 min-w-0"
+      >
         {playerNotice && (
           <div className="animate-toast-enter fixed top-4 right-4 lg:right-[380px] z-50 px-4 py-2.5 rounded-2xl bg-zinc-900/90 border border-white/15 text-xs text-white shadow-xl backdrop-blur-xl">
             {playerNotice}
@@ -1036,9 +1068,9 @@ export default function App() {
       />
 
       <div
-        className={`fixed bottom-3.5 right-3.5 lg:right-[376px] z-30 flex flex-col items-end gap-3 transition-[transform,opacity,left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`fixed bottom-3.5 right-3.5 lg:right-[376px] z-30 flex flex-col items-end gap-3 pointer-events-none transition-[transform,opacity,left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           playerExpanded
-            ? 'translate-y-4 opacity-0 pointer-events-none lg:translate-y-0 lg:opacity-100 lg:pointer-events-auto'
+            ? 'translate-y-4 opacity-0 lg:translate-y-0 lg:opacity-100'
             : 'translate-y-0 opacity-100'
         } ${
           !playerExpanded && currentTrack
@@ -1051,8 +1083,18 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab('search')}
             aria-label="Search"
+            aria-hidden={!searchFabVisible}
+            tabIndex={searchFabVisible ? 0 : -1}
             title="Search"
-            className={`animate-mini-enter smooth-interactive w-[56px] h-[56px] rounded-[18px] flex items-center justify-center shrink-0 cursor-pointer backdrop-blur-xl border ${
+            className={`smooth-interactive w-[56px] h-[56px] rounded-[18px] flex items-center justify-center shrink-0 backdrop-blur-xl border transition-[opacity,transform,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              searchFabVisible
+                ? `opacity-100 translate-y-0 scale-100 ${
+                    playerExpanded
+                      ? 'pointer-events-none lg:pointer-events-auto cursor-pointer'
+                      : 'pointer-events-auto cursor-pointer'
+                  }`
+                : 'opacity-0 translate-y-5 scale-90 pointer-events-none'
+            } ${
               store.settings.themeMode === 'light'
                 ? 'bg-white/45 hover:bg-white/60 border-black/[0.16] text-[var(--text)] shadow-[0_10px_28px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.65)]'
                 : 'bg-black/22 hover:bg-black/32 border-white/[0.22] text-[var(--text)] shadow-[0_10px_28px_rgba(0,0,0,0.32),inset_0_1px_0_rgba(255,255,255,0.12)]'
@@ -1063,23 +1105,25 @@ export default function App() {
         )}
 
         {!playerExpanded && currentTrack && (
-          <MiniPlayer
-            track={currentTrack}
-            isPlaying={isPlaying}
-            isLiked={
-              store.likedTrackIds.includes(currentTrack.id) ||
-              ytLikedTracks.some((y) => y.id === currentTrack.id)
-            }
-            shape={store.settings.miniPlayerShape}
-            appStyle={store.settings.appStyle}
-            themeMode={store.settings.themeMode}
-            accent={effectiveAccent}
-            onExpand={() => setPlayerExpanded(true)}
-            onTogglePlay={handleTogglePlay}
-            onNext={handleNext}
-            onPrev={handlePrev}
-            onToggleLike={() => handleToggleLike(currentTrack.id)}
-          />
+          <div className="w-full pointer-events-auto">
+            <MiniPlayer
+              track={currentTrack}
+              isPlaying={isPlaying}
+              isLiked={
+                store.likedTrackIds.includes(currentTrack.id) ||
+                ytLikedTracks.some((y) => y.id === currentTrack.id)
+              }
+              shape={store.settings.miniPlayerShape}
+              appStyle={store.settings.appStyle}
+              themeMode={store.settings.themeMode}
+              accent={effectiveAccent}
+              onExpand={() => setPlayerExpanded(true)}
+              onTogglePlay={handleTogglePlay}
+              onNext={handleNext}
+              onPrev={handlePrev}
+              onToggleLike={() => handleToggleLike(currentTrack.id)}
+            />
+          </div>
         )}
       </div>
 
