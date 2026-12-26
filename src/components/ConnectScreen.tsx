@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink, Globe, ShieldCheck } from 'lucide-react';
 import { DialLogo } from './DialLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const YOUTUBE_MUSIC_URL = 'https://music.youtube.com/';
 
@@ -106,6 +107,10 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
             <ExternalLink className="w-4 h-4 text-[#fa2d48]" />
             <span>Open music.youtube.com</span>
           </a>
+
+          <div className="flex justify-center pt-1">
+            <PWAInstallButton accent="#fa2d48" compact />
+          </div>
         </div>
 
         {notice && (

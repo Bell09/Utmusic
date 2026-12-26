@@ -10,6 +10,7 @@ import {
 import type { AuthUser } from '../auth/youtubeAuth';
 import { ACCENT_SWATCHES } from '../data/catalog';
 import { clearLyricsCache, getLyricsCacheCount } from '../data/musicApi';
+import { PWAInstallButton } from './PWAInstallButton';
 import type {
   AppSettingsState,
   AppStyle,
@@ -45,6 +46,8 @@ interface SettingsViewProps {
   sessionIssuedAt: number | null;
   settings: AppSettingsState;
   store: StoredState;
+  localAudioCount?: number;
+  localAudioBytes?: number;
   onUpdateSettings: (patch: Partial<AppSettingsState>) => void;
   onApplyQuickTheme: (preset: QuickThemeId) => void;
   onOpenEqualizer: () => void;
@@ -55,6 +58,7 @@ interface SettingsViewProps {
   onBack: () => void;
   onClearSearchHistory: () => void;
   onResetSpeedDial: () => void;
+  onClearLocalAudio?: () => void;
   onImportBackup: (next: StoredState) => void;
 }
 
@@ -94,6 +98,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   sessionIssuedAt,
   settings,
   store,
+  localAudioCount = 0,
+  localAudioBytes = 0,
   onUpdateSettings,
   onOpenEqualizer,
   onOpenEffects,
@@ -103,6 +109,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onBack,
   onClearSearchHistory,
   onResetSpeedDial,
+  onClearLocalAudio,
   onImportBackup,
 }) => {
   const [section, setSection] = useState<SettingsSection>('appearance');
@@ -439,6 +446,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="text-[12px] leading-relaxed pt-2 text-[var(--text-muted)] transition-colors duration-500">
                 Sign-in opens Google&apos;s official OAuth pop-up directly. Your access token stays only in this tab&apos;s session storage and is never sent to any third-party server.
               </p>
+
+              <div className="pt-3">
+                <PWAInstallButton accent={accent} />
+              </div>
             </div>
           )}
 
@@ -694,6 +705,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : `${cachedLyricsCount} ${cachedLyricsCount === 1 ? 'track' : 'tracks'} cached in memory`}
                 </div>
               </button>
+
+              <div className={sectionHeadingCls}>Local audio (IndexedDB)</div>
+
+              <div className="py-2.5">
+                <div className={rowTitleCls}>Saved imported songs</div>
+                <div className={rowSubCls}>
+                  {localAudioCount === 0
+                    ? 'No local audio files saved yet'
+                    : `${localAudioCount} ${localAudioCount === 1 ? 'song' : 'songs'} · ${formatBytes(localAudioBytes)} stored offline`}
+                </div>
+              </div>
+
+              {onClearLocalAudio && localAudioCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearLocalAudio();
+                    showToast('Saved local songs cleared.');
+                  }}
+                  className="w-full text-left py-2.5 cursor-pointer hover:opacity-85 transition-opacity"
+                >
+                  <div className={`${rowTitleCls} ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                    Clear saved local songs
+                  </div>
+                  <div className={rowSubCls}>
+                    Remove all imported audio blobs stored in this browser
+                  </div>
+                </button>
+              )}
             </div>
           )}
 

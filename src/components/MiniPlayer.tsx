@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Pause, Play } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronUp, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { audioEngine } from '../audio/audioEngine';
 import type { AppStyle, MiniPlayerShape, ThemeMode, Track } from '../types/music';
 import { TrackArtwork } from './ArtworkCard';
@@ -19,7 +19,8 @@ interface MiniPlayerProps {
   onToggleLike: () => void;
 }
 
-const SWIPE_THRESHOLD = 48;
+const HORIZONTAL_SWIPE_THRESHOLD = 48;
+const UPWARD_SWIPE_THRESHOLD = 38;
 
 export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
   ({
@@ -34,14 +35,18 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
     onPrev,
   }) => {
     const barRef = useRef<HTMLDivElement | null>(null);
+    const pillRef = useRef<HTMLDivElement | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
+    const [swipeHint, setSwipeHint] = useState<'none' | 'next' | 'prev' | 'expand'>('none');
+
     const gestureRef = useRef({
       active: false,
       pointerId: -1,
       startX: 0,
       startY: 0,
       dx: 0,
-      locked: false,
+      dy: 0,
+      axis: 'none' as 'none' | 'x' | 'y',
       suppressClick: false,
     });
     const resetTimerRef = useRef<number | null>(null);
@@ -78,9 +83,20 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
     const snapContent = (tx: number, opacity: number, animated: boolean) => {
       const el = contentRef.current;
       if (!el) return;
-      el.style.transition = animated ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease' : 'none';
+      el.style.transition = animated
+        ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease'
+        : 'none';
       el.style.transform = `translate3d(${tx}px, 0, 0)`;
       el.style.opacity = `${opacity}`;
+    };
+
+    const snapPillY = (ty: number, scale: number, animated: boolean) => {
+      const el = pillRef.current;
+      if (!el) return;
+      el.style.transition = animated
+        ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
+      el.style.transform = `translate3d(0, ${ty}px, 0) scale(${scale})`;
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -95,10 +111,12 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
         startX: e.clientX,
         startY: e.clientY,
         dx: 0,
-        locked: false,
+        dy: 0,
+        axis: 'none',
         suppressClick: false,
       };
       snapContent(0, 1, false);
+      snapPillY(0, 1, false);
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -106,40 +124,68 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
       if (!g.active || g.pointerId !== e.pointerId) return;
       const dx = e.clientX - g.startX;
       const dy = e.clientY - g.startY;
-      if (!g.locked) {
-        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-          g.locked = true;
+
+      if (g.axis === 'none') {
+        if (Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy)) {
+          g.axis = 'x';
           g.suppressClick = true;
           e.currentTarget.setPointerCapture?.(e.pointerId);
-        } else if (Math.abs(dy) > 10) {
+        } else if (dy < -8 && Math.abs(dy) > Math.abs(dx)) {
+          g.axis = 'y';
+          g.suppressClick = true;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } else if (dy > 14 && Math.abs(dy) > Math.abs(dx)) {
           g.active = false;
           return;
         }
       }
-      if (g.locked) {
+
+      if (g.axis === 'x') {
         g.dx = dx;
         const opacity = Math.max(0.45, 1 - Math.abs(dx) / 200);
         snapContent(dx * 0.65, opacity, false);
+        if (dx <= -24) setSwipeHint('next');
+        else if (dx >= 24 && onPrev) setSwipeHint('prev');
+        else setSwipeHint('none');
+      } else if (g.axis === 'y') {
+        g.dy = Math.min(0, dy);
+        const clamped = Math.max(-72, g.dy);
+        const scale = 1 + Math.min(0.03, Math.abs(clamped) / 2400);
+        snapPillY(clamped * 0.72, scale, false);
+        setSwipeHint(clamped <= -18 ? 'expand' : 'none');
       }
     };
 
     const finishGesture = (e: React.PointerEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
       if (!g.active || g.pointerId !== e.pointerId) return;
-      const dx = g.dx;
-      const wasLocked = g.locked;
+      const { dx, dy, axis } = g;
       g.active = false;
-      g.locked = false;
+      g.axis = 'none';
       g.pointerId = -1;
+      setSwipeHint('none');
 
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
 
-      if (!wasLocked) return;
+      if (axis === 'y') {
+        if (dy <= -UPWARD_SWIPE_THRESHOLD) {
+          snapPillY(-28, 1.02, true);
+          resetTimerRef.current = window.setTimeout(() => {
+            snapPillY(0, 1, false);
+            onExpand();
+          }, 90);
+        } else {
+          snapPillY(0, 1, true);
+        }
+        return;
+      }
 
-      if (dx <= -SWIPE_THRESHOLD) {
-        snapContent(-56, 0, true);
+      if (axis !== 'x') return;
+
+      if (dx <= -HORIZONTAL_SWIPE_THRESHOLD) {
+        snapContent(-60, 0, true);
         resetTimerRef.current = window.setTimeout(() => {
           onNext();
           snapContent(36, 0, false);
@@ -147,8 +193,8 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
             snapContent(0, 1, true);
           });
         }, 120);
-      } else if (dx >= SWIPE_THRESHOLD && onPrev) {
-        snapContent(56, 0, true);
+      } else if (dx >= HORIZONTAL_SWIPE_THRESHOLD && onPrev) {
+        snapContent(60, 0, true);
         resetTimerRef.current = window.setTimeout(() => {
           onPrev();
           snapContent(-36, 0, false);
@@ -168,7 +214,8 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
 
     return (
       <div
-        className={`animate-mini-enter lg:hidden relative w-full h-[68px] rounded-[22px] overflow-hidden backdrop-blur-xl ${glassClass} cursor-pointer select-none touch-pan-y transition-[transform,background-color,box-shadow,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.988]`}
+        ref={pillRef}
+        className={`animate-mini-enter lg:hidden relative w-full h-[68px] rounded-[22px] overflow-hidden backdrop-blur-xl ${glassClass} cursor-pointer select-none touch-none transition-[background-color,box-shadow,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.988]`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishGesture}
@@ -180,10 +227,35 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
           }
           onExpand();
         }}
+        role="region"
+        aria-label="Now playing mini player. Tap or swipe up to expand, swipe left or right to skip tracks."
       >
+        {/* Subtle drag handle bar */}
+        <div className="pointer-events-none absolute top-[5px] left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-full bg-current opacity-20" />
+
+        {/* Subtle directional swipe hint overlays */}
+        {swipeHint === 'prev' && (
+          <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center gap-1 text-[11px] font-semibold opacity-80 text-[var(--text)]">
+            <SkipBack className="w-4 h-4" fill="currentColor" />
+            <span>Prev</span>
+          </div>
+        )}
+        {swipeHint === 'next' && (
+          <div className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1 text-[11px] font-semibold opacity-80 text-[var(--text)]">
+            <span>Next</span>
+            <SkipForward className="w-4 h-4" fill="currentColor" />
+          </div>
+        )}
+        {swipeHint === 'expand' && (
+          <div className="pointer-events-none absolute inset-x-0 top-1 flex items-center justify-center gap-0.5 text-[10px] font-semibold uppercase tracking-wider opacity-85 text-[var(--text)]">
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Open player</span>
+          </div>
+        )}
+
         <div
           ref={contentRef}
-          className="h-full flex items-center gap-3.5 pl-3 pr-3.5 will-change-transform"
+          className="h-full flex items-center gap-3.5 pl-3 pr-3.5 pt-0.5 will-change-transform"
         >
           <div key={track.id} className="animate-fade-soft flex-1 min-w-0 flex items-center gap-3.5">
             <TrackArtwork
@@ -196,17 +268,17 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
             />
             <div className="flex-1 min-w-0">
               <div
-                className="text-[15.5px] font-bold tracking-tight truncate leading-tight transition-colors duration-500"
+                className="text-[15px] font-semibold tracking-tight truncate leading-tight transition-colors duration-500"
                 style={{
                   color: 'var(--text)',
                   textShadow: isLight
                     ? '0 1px 6px rgba(255,255,255,0.35)'
-                    : '0 0 14px rgba(255,255,255,0.28)',
+                    : '0 0 14px rgba(255,255,255,0.22)',
                 }}
               >
                 {track.title}
               </div>
-              <div className="text-[13px] font-medium text-[var(--text-muted)] truncate mt-0.5 leading-tight transition-colors duration-500">
+              <div className="text-[12.5px] font-normal text-[var(--text-muted)] truncate mt-0.5 leading-tight transition-colors duration-500">
                 {track.artist}
               </div>
             </div>
@@ -230,7 +302,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(
           </button>
         </div>
 
-        {/* Bottom inner 60fps progress line mirroring reference */}
+        {/* Bottom inner 60fps progress line */}
         <div
           className={`pointer-events-none absolute bottom-[3px] inset-x-4 h-[2px] rounded-full overflow-hidden ${
             isLight ? 'bg-black/12' : 'bg-white/14'

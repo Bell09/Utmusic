@@ -43,6 +43,7 @@ interface LibraryViewProps {
   onToggleLike: (trackId: string) => void;
   onTogglePin: (trackId: string) => void;
   onImportFiles: (files: FileList) => void;
+  onDeleteLocalTrack?: (trackId: string) => void;
   onCreatePlaylist: (name: string, description: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onOpenPlaylist: (playlist: Playlist) => void;
@@ -72,6 +73,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onToggleLike,
   onTogglePin,
   onImportFiles,
+  onDeleteLocalTrack,
   onCreatePlaylist,
   onDeletePlaylist,
   onOpenPlaylist,
@@ -609,6 +611,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     style={{ color: liked ? accent : 'var(--text-muted)' }}
                   />
                 </button>
+                {track.isLocal && onDeleteLocalTrack && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteLocalTrack(track.id);
+                    }}
+                    className="w-9 h-9 rounded-full hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center cursor-pointer transition-colors"
+                    title="Delete local song"
+                    aria-label={`Delete ${track.title}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <span className="text-xs text-[var(--text-muted)] tabular-nums w-10 text-right">
                   {formatTime(track.durationMs)}
                 </span>

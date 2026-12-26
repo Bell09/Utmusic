@@ -2,6 +2,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Search } from 'lucide-react';
 import { audioEngine } from './audio/audioEngine';
 import {
+  registerMediaSessionHandlers,
+  updateMediaSessionMetadata,
+  updateMediaSessionPlaybackState,
+  updateMediaSessionPositionState,
+} from './audio/mediaSession';
+import {
+  clearAllLocalAudioTracks,
+  deleteLocalAudioTrack,
+  getLocalAudioStats,
+  loadAllLocalAudioTracks,
+  probeAudioFileDurationMs,
+  saveLocalAudioRecord,
+} from './store/localAudioDb';
+import {
   clearAccessToken,
   getAuthErrorMessage,
   getSessionMeta,
@@ -56,6 +70,7 @@ import { LibraryView, type LibTab } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NavBar, type RailSection } from './components/NavBar';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaylistModal } from './components/PlaylistModal';
 import { SearchView } from './components/SearchView';
 import { SettingsView } from './components/SettingsView';
@@ -81,6 +96,7 @@ export default function App() {
   const [guestTrending, setGuestTrending] = useState<Track[]>([]);
   const [guestPlaylists, setGuestPlaylists] = useState<Playlist[]>([]);
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [localAudioBytes, setLocalAudioBytes] = useState(0);
   const [isLoadingMusic, setIsLoadingMusic] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [playerNotice, setPlayerNotice] = useState<string | null>(null);
@@ -243,18 +259,36 @@ export default function App() {
   const shuffleRef = useRef(shuffle);
   const repeatRef = useRef(repeat);
   const storeRef = useRef(store);
-  const blobUrlsRef = useRef<string[]>([]);
+  const blobUrlMapRef = useRef<Map<string, string>>(new Map());
+  const activeFxRef = useRef(activeFx);
 
   currentTrackRef.current = currentTrack;
   queueRef.current = queue;
   shuffleRef.current = shuffle;
   repeatRef.current = repeat;
   storeRef.current = store;
+  activeFxRef.current = activeFx;
 
+  // Hydrate persisted imported local songs from IndexedDB on startup
   useEffect(() => {
-    const urls = blobUrlsRef.current;
+    let cancelled = false;
+    void loadAllLocalAudioTracks().then((hydrated) => {
+      if (cancelled) {
+        hydrated.forEach((h) => URL.revokeObjectURL(h.objectUrl));
+        return;
+      }
+      if (hydrated.length === 0) return;
+      hydrated.forEach((h) => blobUrlMapRef.current.set(h.track.id, h.objectUrl));
+      const totalBytes = hydrated.reduce((sum, h) => sum + h.sizeBytes, 0);
+      setLocalTracks(hydrated.map((h) => h.track));
+      setLocalAudioBytes(totalBytes);
+    });
+
+    const urlMap = blobUrlMapRef.current;
     return () => {
-      urls.forEach((url) => URL.revokeObjectURL(url));
+      cancelled = true;
+      urlMap.forEach((url) => URL.revokeObjectURL(url));
+      urlMap.clear();
     };
   }, []);
 
@@ -475,8 +509,14 @@ export default function App() {
     root.style.setProperty('--text-on-accent', dynamicText.textOnAccent);
     root.style.setProperty('--outline', outline);
     root.style.setProperty('--accent', effectiveAccent);
-    root.style.setProperty('--font-ui', '"Sail", cursive, sans-serif');
-    root.style.setProperty('--font-title', '"Sail", cursive, sans-serif');
+    root.style.setProperty(
+      '--font-ui',
+      '"SFProDisplay", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+    );
+    root.style.setProperty(
+      '--font-title',
+      '"SFProDisplay", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+    );
   }, [
     store.settings.themeMode,
     store.settings.ambientBackground,
@@ -579,6 +619,127 @@ export default function App() {
       setIsPlaying(true);
     }
   }, [isPlaying]);
+
+  // Lock screen & headset MediaSession metadata, playback state, and controls
+  useEffect(() => {
+    updateMediaSessionMetadata(currentTrack);
+    const snap = audioEngine.getSnapshot();
+    updateMediaSessionPositionState(
+      snap.positionMs,
+      snap.durationMs || currentTrack?.durationMs || 0,
+      activeFxRef.current.speed
+    );
+  }, [currentTrack]);
+
+  useEffect(() => {
+    updateMediaSessionPlaybackState(
+      currentTrack ? (isPlaying ? 'playing' : 'paused') : 'none'
+    );
+    if (!currentTrack) return;
+
+    const syncPos = () => {
+      const snap = audioEngine.getSnapshot();
+      updateMediaSessionPositionState(
+        snap.positionMs,
+        snap.durationMs || currentTrack.durationMs,
+        activeFxRef.current.speed
+      );
+    };
+    syncPos();
+    if (!isPlaying) return;
+
+    const id = window.setInterval(syncPos, 1000);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentTrack, activeFx.speed]);
+
+  useEffect(() => {
+    return registerMediaSessionHandlers({
+      onPlay: () => {
+        if (!currentTrackRef.current) return;
+        audioEngine.play();
+        setIsPlaying(true);
+      },
+      onPause: () => {
+        audioEngine.pause();
+        setIsPlaying(false);
+      },
+      onPreviousTrack: handlePrev,
+      onNextTrack: handleNext,
+      onSeekTo: (positionMs) => {
+        audioEngine.seek(positionMs);
+        const snap = audioEngine.getSnapshot();
+        updateMediaSessionPositionState(
+          positionMs,
+          snap.durationMs || currentTrackRef.current?.durationMs || 0,
+          activeFxRef.current.speed
+        );
+      },
+      onSeekBy: (deltaMs) => {
+        const snap = audioEngine.getSnapshot();
+        const target = Math.max(0, snap.positionMs + deltaMs);
+        audioEngine.seek(target);
+        updateMediaSessionPositionState(
+          target,
+          snap.durationMs || currentTrackRef.current?.durationMs || 0,
+          activeFxRef.current.speed
+        );
+      },
+      onStop: () => {
+        audioEngine.pause();
+        audioEngine.seek(0);
+        setIsPlaying(false);
+      },
+    });
+  }, [handleNext, handlePrev]);
+
+  const handleReorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueue((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveFromQueue = useCallback((index: number) => {
+    setQueue((prev) => {
+      if (index < 0 || index >= prev.length) return prev;
+      const removed = prev[index];
+      const next = prev.filter((_, i) => i !== index);
+      if (currentTrackRef.current?.id === removed.id) {
+        if (next.length > 0) {
+          const fallback = next[Math.min(index, next.length - 1)];
+          setCurrentTrack(fallback);
+          audioEngine.loadTrack(fallback, isPlaying, 0);
+        } else {
+          audioEngine.pause();
+          setIsPlaying(false);
+          setCurrentTrack(null);
+        }
+      }
+      return next;
+    });
+  }, [isPlaying]);
+
+  const handleClearQueue = useCallback(() => {
+    const cur = currentTrackRef.current;
+    if (cur) {
+      setQueue([cur]);
+      setPlayerNotice('Upcoming queue cleared.');
+    } else {
+      setQueue([]);
+    }
+    window.setTimeout(() => setPlayerNotice(null), 2200);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -723,35 +884,126 @@ export default function App() {
       ['#a855f7', '#4c1d95'],
     ];
 
-    const imported: Track[] = Array.from(files).map((file, idx) => {
-      const [c1, c2] = palette[idx % palette.length];
-      const url = URL.createObjectURL(file);
-      blobUrlsRef.current.push(url);
-      const cleanName = file.name.replace(/\.[^.]+$/, '');
-      return {
-        id: `local-${Date.now()}-${idx}`,
-        title: cleanName,
-        artist: 'Local File',
-        album: 'Device Library',
-        year: new Date().getFullYear(),
-        durationMs: 180000,
-        moods: ['autoplay'],
-        genre: 'Local',
-        accent: c1,
-        accentSecondary: c2,
-        coverGradient: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)`,
-        audioUrl: url,
-        source: 'local',
-        isLocal: true,
-        qualityLabel: file.type.includes('flac') ? 'Lossless FLAC' : 'Local Audio',
-      };
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
+
+    void (async () => {
+      const imported: Track[] = [];
+      let addedBytes = 0;
+
+      for (let idx = 0; idx < fileList.length; idx++) {
+        const file = fileList[idx];
+        const [c1, c2] = palette[idx % palette.length];
+        const url = URL.createObjectURL(file);
+        const id = `local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+        blobUrlMapRef.current.set(id, url);
+
+        const cleanName = file.name.replace(/\.[^.]+$/, '');
+        const durationMs = await probeAudioFileDurationMs(file);
+        const qualityLabel = file.type.includes('flac') ? 'Lossless FLAC' : 'Local Audio';
+        const coverGradient = `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)`;
+        const year = new Date().getFullYear();
+
+        const track: Track = {
+          id,
+          title: cleanName,
+          artist: 'Local File',
+          album: 'Device Library',
+          year,
+          durationMs,
+          moods: ['autoplay'],
+          genre: 'Local',
+          accent: c1,
+          accentSecondary: c2,
+          coverGradient,
+          audioUrl: url,
+          source: 'local',
+          isLocal: true,
+          qualityLabel,
+        };
+
+        try {
+          await saveLocalAudioRecord({
+            id,
+            title: cleanName,
+            artist: 'Local File',
+            album: 'Device Library',
+            year,
+            durationMs,
+            accent: c1,
+            accentSecondary: c2,
+            coverGradient,
+            qualityLabel,
+            fileName: file.name,
+            mimeType: file.type || 'audio/mpeg',
+            sizeBytes: file.size,
+            addedAt: Date.now() + idx,
+            blob: file,
+          });
+          addedBytes += file.size;
+        } catch {
+          setPlayerNotice('Imported for this session (browser storage full).');
+          window.setTimeout(() => setPlayerNotice(null), 3500);
+        }
+
+        imported.push(track);
+      }
+
+      if (addedBytes > 0) {
+        setLocalAudioBytes((prev) => prev + addedBytes);
+      }
+      setLocalTracks((prev) => [...imported, ...prev]);
+      if (imported[0]) {
+        playTrack(imported[0], [...imported, ...allTracks]);
+      }
+    })();
+  };
+
+  const handleDeleteLocalTrack = useCallback((trackId: string) => {
+    const existingUrl = blobUrlMapRef.current.get(trackId);
+    if (existingUrl) {
+      URL.revokeObjectURL(existingUrl);
+      blobUrlMapRef.current.delete(trackId);
+    }
+
+    setLocalTracks((prev) => prev.filter((t) => t.id !== trackId));
+    setQueue((prev) => {
+      const next = prev.filter((t) => t.id !== trackId);
+      if (currentTrackRef.current?.id === trackId) {
+        audioEngine.pause();
+        setIsPlaying(false);
+        const fallback = next[0] ?? null;
+        setCurrentTrack(fallback);
+        if (fallback) audioEngine.loadTrack(fallback, false, 0);
+      }
+      return next;
     });
 
-    setLocalTracks((prev) => [...imported, ...prev]);
-    if (imported[0]) {
-      playTrack(imported[0], [...imported, ...allTracks]);
-    }
-  };
+    void deleteLocalAudioTrack(trackId).then(async () => {
+      const stats = await getLocalAudioStats();
+      setLocalAudioBytes(stats.totalBytes);
+    });
+  }, []);
+
+  const handleClearLocalAudio = useCallback(() => {
+    blobUrlMapRef.current.forEach((url) => URL.revokeObjectURL(url));
+    blobUrlMapRef.current.clear();
+
+    setLocalTracks([]);
+    setLocalAudioBytes(0);
+    setQueue((prev) => {
+      const next = prev.filter((t) => !t.isLocal);
+      if (currentTrackRef.current?.isLocal) {
+        audioEngine.pause();
+        setIsPlaying(false);
+        const fallback = next[0] ?? null;
+        setCurrentTrack(fallback);
+        if (fallback) audioEngine.loadTrack(fallback, false, 0);
+      }
+      return next;
+    });
+    void clearAllLocalAudioTracks();
+  }, []);
 
   const handleChangeFx = (nextFx: AudioFx) => {
     setActiveFx(nextFx);
@@ -853,6 +1105,8 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex overflow-hidden relative bg-[var(--bg)] text-[var(--text)] transition-[background-color,color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
+      <OfflineIndicator />
+
       <AmbientBackdrop
         enabled={store.settings.ambientBackground}
         artworkUrl={currentTrack?.artworkUrl}
@@ -961,6 +1215,7 @@ export default function App() {
               onToggleLike={handleToggleLike}
               onTogglePin={handleTogglePin}
               onImportFiles={handleImportFiles}
+              onDeleteLocalTrack={handleDeleteLocalTrack}
               onCreatePlaylist={handleCreatePlaylist}
               onDeletePlaylist={handleDeletePlaylist}
               onOpenPlaylist={(pl) => void handleOpenPlaylist(pl)}
@@ -1007,6 +1262,8 @@ export default function App() {
               sessionIssuedAt={sessionIssuedAt}
               settings={store.settings}
               store={store}
+              localAudioCount={localTracks.length}
+              localAudioBytes={localAudioBytes}
               onUpdateSettings={handleUpdateSettings}
               onApplyQuickTheme={handleApplyQuickTheme}
               onOpenEqualizer={() => setEqOpen(true)}
@@ -1023,6 +1280,7 @@ export default function App() {
               onBack={() => setActiveTab(lastTabBeforeSettings === 'settings' ? 'home' : lastTabBeforeSettings)}
               onClearSearchHistory={() => setStore((prev) => ({ ...prev, searchHistory: [] }))}
               onResetSpeedDial={() => setStore((prev) => ({ ...prev, speedDialIds: [] }))}
+              onClearLocalAudio={handleClearLocalAudio}
               onImportBackup={(next) => setStore(next)}
             />
           </div>
@@ -1063,6 +1321,9 @@ export default function App() {
         }
         onChangeVolume={setVolume}
         onSelectTrack={(t) => playTrack(t)}
+        onReorderQueue={handleReorderQueue}
+        onRemoveFromQueue={handleRemoveFromQueue}
+        onClearQueue={handleClearQueue}
         onOpenEffects={() => setEffectsOpen(true)}
         onOpenEq={() => setEqOpen(true)}
       />

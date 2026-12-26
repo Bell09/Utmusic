@@ -44,3 +44,8 @@ keystore.properties
 # AI agent configuration
 AGENTS.md
 /output/
+
+# Node / Vite
+node_modules/
+dist/
+

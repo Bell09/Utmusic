@@ -3,6 +3,8 @@ import {
   AlignLeft,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
+  GripVertical,
   Headphones,
   Heart,
   Infinity as InfinityIcon,
@@ -20,6 +22,7 @@ import {
   SkipForward,
   Sliders,
   Sparkles,
+  Trash2,
   Tv,
   Volume2,
   VolumeX,
@@ -79,6 +82,9 @@ interface NowPlayingProps {
   onCycleRepeat: () => void;
   onChangeVolume: (val: number) => void;
   onSelectTrack: (track: Track) => void;
+  onReorderQueue?: (fromIndex: number, toIndex: number) => void;
+  onRemoveFromQueue?: (index: number) => void;
+  onClearQueue?: () => void;
   onOpenEffects: () => void;
   onOpenEq: () => void;
 }
@@ -106,10 +112,16 @@ export const NowPlayingSheet: React.FC<NowPlayingProps> = React.memo(({
   onCycleRepeat,
   onChangeVolume,
   onSelectTrack,
+  onReorderQueue,
+  onRemoveFromQueue,
+  onClearQueue,
   onOpenEffects,
   onOpenEq,
 }) => {
   const [tab, setTab] = useState<PlayerPanelTab>('art');
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const queueListRef = useRef<HTMLDivElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   const [desktopFullscreen, setDesktopFullscreen] = useState(false);
@@ -800,61 +812,185 @@ export const NowPlayingSheet: React.FC<NowPlayingProps> = React.memo(({
           {/* Queue View */}
           {tab === 'queue' && (
             <div key="tab-queue" className="animate-tab-enter h-full flex flex-col min-h-0 py-2">
-              <div className="flex items-center justify-between pb-3 shrink-0">
-                <div className="text-sm font-bold text-white/95">
+              <div className="flex items-center justify-between gap-2 pb-3 shrink-0">
+                <div className="text-sm font-bold text-white/95 truncate">
                   Up next ({queue.length})
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('art')}
-                  className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                  aria-label="Close queue"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto no-scrollbar space-y-1">
-                {queue.map((item) => {
-                  const current = track?.id === item.id;
-                  return (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onClearQueue && queue.length > (track ? 1 : 0) && (
                     <button
-                      key={item.id}
                       type="button"
-                      onClick={() => onSelectTrack(item)}
-                      className={`w-full flex items-center gap-3 p-2 rounded-lg text-left transition-colors cursor-pointer ${
-                        current ? 'bg-white/14' : 'hover:bg-white/8'
-                      }`}
+                      onClick={onClearQueue}
+                      className="smooth-interactive inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-red-500/25 hover:text-red-200 text-[11px] font-semibold cursor-pointer"
+                      title={track ? 'Clear upcoming tracks' : 'Clear queue'}
                     >
-                      <TrackArtwork
-                        track={item}
-                        isPlaying={current && isPlaying}
-                        size="sm"
-                        className="w-10 h-10 rounded"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div
-                          className="text-sm font-semibold truncate transition-colors duration-300"
-                          style={{ color: current ? playerText.textHeading : playerText.text }}
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTab('art')}
+                    className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                    aria-label="Close queue"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              {queue.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center text-white/60 gap-2">
+                  <ListMusic className="w-8 h-8 opacity-40" />
+                  <p className="text-sm font-medium">Your queue is empty</p>
+                  <p className="text-xs opacity-75">Play any song to fill your queue.</p>
+                </div>
+              ) : (
+                <div
+                  ref={queueListRef}
+                  className="flex-1 overflow-y-auto no-scrollbar space-y-1 pr-0.5"
+                >
+                  {queue.map((item, idx) => {
+                    const current = track?.id === item.id;
+                    const isDragging = dragIdx === idx;
+                    const isDragTarget =
+                      dragIdx !== null && dragOverIdx === idx && dragIdx !== idx;
+                    return (
+                      <div
+                        key={`${item.id}-${idx}`}
+                        data-queue-index={idx}
+                        className={`group flex items-center gap-1.5 px-1.5 py-1.5 rounded-xl transition-[background-color,transform,opacity,box-shadow] duration-150 ${
+                          current ? 'bg-white/14' : 'hover:bg-white/8'
+                        } ${isDragging ? 'opacity-50 scale-[0.98] bg-white/20' : ''} ${
+                          isDragTarget
+                            ? dragIdx < idx
+                              ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)]'
+                              : 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)]'
+                            : ''
+                        }`}
+                      >
+                        {onReorderQueue && (
+                          <button
+                            type="button"
+                            aria-label={`Drag to reorder ${item.title}`}
+                            title="Drag to reorder"
+                            className="w-6 h-8 flex items-center justify-center text-white/40 hover:text-white/85 cursor-grab active:cursor-grabbing touch-none shrink-0"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                              setDragIdx(idx);
+                              setDragOverIdx(idx);
+                            }}
+                            onPointerMove={(e) => {
+                              if (dragIdx === null) return;
+                              const el = document.elementFromPoint(e.clientX, e.clientY);
+                              const row = el?.closest('[data-queue-index]');
+                              if (!row) return;
+                              const nextOver = Number(row.getAttribute('data-queue-index'));
+                              if (Number.isFinite(nextOver) && nextOver !== dragOverIdx) {
+                                setDragOverIdx(nextOver);
+                              }
+                            }}
+                            onPointerUp={(e) => {
+                              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                                e.currentTarget.releasePointerCapture(e.pointerId);
+                              }
+                              if (dragIdx !== null && dragOverIdx !== null && dragIdx !== dragOverIdx) {
+                                onReorderQueue(dragIdx, dragOverIdx);
+                              }
+                              setDragIdx(null);
+                              setDragOverIdx(null);
+                            }}
+                            onPointerCancel={() => {
+                              setDragIdx(null);
+                              setDragOverIdx(null);
+                            }}
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => onSelectTrack(item)}
+                          className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
                         >
-                          {item.title}
-                        </div>
-                        <div
-                          className="text-xs truncate transition-colors duration-300"
-                          style={{ color: playerText.textMuted }}
-                        >
-                          {item.artist}
+                          <TrackArtwork
+                            track={item}
+                            isPlaying={current && isPlaying}
+                            size="sm"
+                            className="w-9 h-9 rounded-md shrink-0"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div
+                              className="text-[13.5px] font-semibold truncate transition-colors duration-300"
+                              style={{ color: current ? playerText.textHeading : playerText.text }}
+                            >
+                              {item.title}
+                            </div>
+                            <div
+                              className="text-[11.5px] truncate transition-colors duration-300"
+                              style={{ color: playerText.textMuted }}
+                            >
+                              {item.artist}
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {onReorderQueue && (
+                            <div className="hidden sm:flex flex-col">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onReorderQueue(idx, idx - 1);
+                                }}
+                                aria-label={`Move ${item.title} up`}
+                                className="w-5 h-4 flex items-center justify-center rounded text-white/45 hover:text-white hover:bg-white/10 disabled:opacity-20 cursor-pointer"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === queue.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onReorderQueue(idx, idx + 1);
+                                }}
+                                aria-label={`Move ${item.title} down`}
+                                className="w-5 h-4 flex items-center justify-center rounded text-white/45 hover:text-white hover:bg-white/10 disabled:opacity-20 cursor-pointer"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                          <span
+                            className="text-[10.5px] tabular-nums w-8 text-right transition-colors duration-300 hidden xs:inline sm:inline"
+                            style={{ color: playerText.textMuted }}
+                          >
+                            {formatTime(item.durationMs)}
+                          </span>
+                          {onRemoveFromQueue && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveFromQueue(idx);
+                              }}
+                              aria-label={`Remove ${item.title} from queue`}
+                              title="Remove from queue"
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-red-300 hover:bg-red-500/15 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <span
-                        className="text-[11px] tabular-nums transition-colors duration-300"
-                        style={{ color: playerText.textMuted }}
-                      >
-                        {formatTime(item.durationMs)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
